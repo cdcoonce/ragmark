@@ -592,6 +592,12 @@ def test_golden_reports_no_drift_when_corpus_is_stable(
         "notes_after",
         "chunks_after",
     }
+    rows = payload["rows"]
+    assert len(rows) == 2
+    for row in rows:
+        rank = row["first_hit_rank"]
+        assert row["reciprocal_rank"] == (1 / rank if rank is not None else 0.0)
+    assert payload["mean_reciprocal_rank"] == sum(r["reciprocal_rank"] for r in rows) / len(rows)
     assert payload["notes_before"] == payload["notes_after"] > 0
     assert payload["chunks_before"] == payload["chunks_after"] > 0
 
