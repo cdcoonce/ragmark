@@ -585,6 +585,7 @@ def test_golden_reports_no_drift_when_corpus_is_stable(
     assert set(payload) == {
         "rows",
         "mean_recall",
+        "mean_reciprocal_rank",
         "provenance",
         "notes_before",
         "chunks_before",

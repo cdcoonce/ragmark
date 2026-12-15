@@ -51,6 +51,8 @@ class GoldenRow:
     recall: float
     found: tuple[str, ...]
     missed: tuple[str, ...]
+    first_hit_rank: int | None = None
+    reciprocal_rank: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +95,7 @@ class GoldenReport:
     rows: tuple[GoldenRow, ...]
     mean_recall: float
     provenance: GoldenProvenance | None = None
+    mean_reciprocal_rank: float = 0.0
 
 
 def load_golden(path: Path, vault_root: Path | None = None) -> list[GoldenQuery]:
@@ -153,6 +156,8 @@ def _row_from_dict(data: dict, index: int) -> GoldenRow:
         recall=require("recall"),
         found=tuple(require("found")),
         missed=tuple(require("missed")),
+        first_hit_rank=data.get("first_hit_rank"),
+        reciprocal_rank=data.get("reciprocal_rank", 0.0),
     )
 
 
@@ -200,22 +205,30 @@ def report_from_dict(data: dict) -> GoldenReport:
     provenance_data = data.get("provenance")
     provenance = _provenance_from_dict(provenance_data) if provenance_data is not None else None
 
-    return GoldenReport(rows=rows, mean_recall=mean_recall, provenance=provenance)
+    return GoldenReport(
+        rows=rows,
+        mean_recall=mean_recall,
+        provenance=provenance,
+        mean_reciprocal_rank=data.get("mean_reciprocal_rank", 0.0),
+    )
 
 
 def evaluate(
     queries: list[GoldenQuery],
     search_notes: Callable[[str, int], list[str]],
 ) -> GoldenReport:
-    """Run every query through *search_notes* and score recall@k.
+    """Run every query through *search_notes* and score recall@k and reciprocal rank.
 
     *search_notes* takes (query text, k) and returns ranked note paths —
     note-level, deduplicated. Recall@k for one query is
-    |expected ∩ retrieved| / |expected|.
+    |expected ∩ retrieved| / |expected|. Reciprocal rank uses the first expected note in retrieval
+    order, with zero for misses. Both averages include every query.
     """
     rows: list[GoldenRow] = []
     for query in queries:
         retrieved = search_notes(query.text, query.k)
+        expected = set(query.expect)
+        first = next((i for i, path in enumerate(retrieved, 1) if path in expected), None)
         retrieved_set = set(retrieved)
         found = tuple(p for p in query.expect if p in retrieved_set)
         missed = tuple(p for p in query.expect if p not in retrieved_set)
@@ -225,10 +238,13 @@ def evaluate(
                 recall=len(found) / len(query.expect),
                 found=found,
                 missed=missed,
+                first_hit_rank=first,
+                reciprocal_rank=1 / first if first is not None else 0.0,
             )
         )
     mean = sum(r.recall for r in rows) / len(rows) if rows else 0.0
-    return GoldenReport(rows=tuple(rows), mean_recall=mean)
+    mrr = sum(r.reciprocal_rank for r in rows) / len(rows) if rows else 0.0
+    return GoldenReport(rows=tuple(rows), mean_recall=mean, mean_reciprocal_rank=mrr)
 
 
 def diff_reports(baseline: GoldenReport, current: GoldenReport) -> tuple[GoldenRegression, ...]:
