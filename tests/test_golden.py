@@ -334,3 +334,30 @@ def test_report_from_dict_null_ragmark_version_preserved() -> None:
     result = golden.report_from_dict(data)
 
     assert result.provenance.ragmark_version is None
+
+
+def test_first_hit_ranks_and_mean_include_misses() -> None:
+    results = {"first": ["b", "a"], "fourth": ["x", "y", "z", "a"], "miss": []}
+    queries = [golden.GoldenQuery(text, ("a", "b"), 4) for text in results]
+    report = golden.evaluate(queries, lambda text, k: results[text][:k])
+    assert [r.first_hit_rank for r in report.rows] == [1, 4, None]
+    assert [r.reciprocal_rank for r in report.rows] == [1.0, 0.25, 0.0]
+    assert report.mean_reciprocal_rank == pytest.approx(1.25 / 3)
+    assert golden.report_from_dict(json.loads(json.dumps(dataclasses.asdict(report)))) == report
+    assert golden.evaluate([], lambda *_: []).mean_reciprocal_rank == 0.0
+
+
+def test_equal_recall_can_hide_a_rank_change() -> None:
+    queries = [golden.GoldenQuery("q", ("a",), 2)]
+    before = golden.evaluate(queries, lambda *_: ["a", "b"])
+    after = golden.evaluate(queries, lambda *_: ["b", "a"])
+    assert before.mean_recall == after.mean_recall == 1.0
+    assert before.mean_reciprocal_rank == 1.0
+    assert after.mean_reciprocal_rank == 0.5
+
+
+def test_legacy_report_without_ranks() -> None:
+    row = {"query": "q", "recall": 1.0, "found": ["a"], "missed": []}
+    legacy = golden.report_from_dict({"rows": [row], "mean_recall": 1.0})
+    assert legacy.rows[0].first_hit_rank is None
+    assert legacy.rows[0].reciprocal_rank == legacy.mean_reciprocal_rank == 0.0
